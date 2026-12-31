@@ -22,7 +22,7 @@ env:
 jobs:
   leggi:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -40,7 +40,11 @@ jobs:
       - name: Prepara Chromium
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          node node_modules/playwright-core/cli.js install chromium --only-shell
+          if command -v google-chrome >/dev/null; then
+            echo "BROWSER_LISTINI=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          else
+            node node_modules/playwright-core/cli.js install chromium --only-shell
+          fi
       - name: Leggi le offerte pubbliche
         run: node raccogli.mjs "${{ matrix.fonte }}" "${{ matrix.fonte }}.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -54,7 +58,7 @@ jobs:
   pubblica:
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     needs: leggi
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
