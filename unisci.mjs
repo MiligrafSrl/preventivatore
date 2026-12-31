@@ -1,0 +1,67 @@
+// I risultati dei siti sono input non fidato. Si ricostruisce il file partendo
+// soltanto da fonti, prodotti e quantità autorizzati. Non si copiano campi liberi.
+import fs from 'node:fs';
+const paniere = JSON.parse(fs.readFileSync(new URL('./paniere.json', import.meta.url)));
+export const fonti = Object.keys(paniere);
+const epoca = Date.parse('2026-12-28T00:00:00Z') / 1000;
+const valido = (x, max) => Number.isSafeInteger(x) && x >= epoca && x <= max;
+export function unisci(precedente, letture, adesso = Math.floor(Date.now() / 1000)) {
+  if (precedente && (precedente.schema !== 1 || !valido(precedente.aggiornato, adesso) || !precedente.fonti))
+    throw new Error('Rilevazione precedente non verificabile');
+  const nuovo = { schema: 1, aggiornato: adesso, fonti: {} },
+    riepilogo = [];
+  for (const id of fonti) {
+    const prima = precedente?.fonti[id];
+    if (precedente && (!prima || !valido(prima.controllo, precedente.aggiornato) || !prima.serie))
+      throw new Error('Storico incompleto per ' + id);
+    const lettura = letture[id],
+      ora = Math.floor(Date.parse(lettura?.ora) / 1000);
+    const accetta =
+      lettura?.fonte === id && valido(ora, adesso) && ora >= Math.max(adesso - 7200, prima?.controllo || 0);
+    const fonte = { controllo: accetta ? ora : adesso, serie: {} };
+    let rilevati = 0,
+      trattenuti = 0,
+      attesi = 0;
+    for (const { id: p, gruppi } of paniere[id])
+      for (const [k, q] of gruppi) {
+        const chiave = p + '/' + k;
+        const righe = new Map(),
+          nuove = new Map(),
+          ripetute = new Set();
+        const corretta = (a, n) =>
+          Array.isArray(a) &&
+          a.length === n &&
+          q.includes(a[0]) &&
+          Number.isSafeInteger(a[1]) &&
+          a[1] > 0 &&
+          a[1] <= 10000000 &&
+          (a[2] === 0 || a[2] === 1);
+        attesi += q.length;
+        for (const a of prima?.serie[chiave] || []) {
+          if (!corretta(a, 4) || !valido(a[3], prima.controllo) || righe.has(a[0]))
+            throw Error('Serie storica non valida');
+          righe.set(a[0], a);
+        }
+        const righeLette = accetta && lettura.righe?.[chiave];
+        if (Array.isArray(righeLette) && righeLette.length <= q.length)
+          for (const a of righeLette) {
+            if (!corretta(a, 3)) continue;
+            if (nuove.has(a[0])) ripetute.add(a[0]);
+            nuove.set(a[0], a);
+          }
+        for (const [tiratura, [, centesimi, stimato]] of nuove) {
+          const base = righe.get(tiratura)?.[1];
+          if (ripetute.has(tiratura) || (base && Math.abs(centesimi - base) > base * 0.5)) {
+            trattenuti++;
+            continue;
+          }
+          righe.set(tiratura, [tiratura, centesimi, stimato, ora]);
+          rilevati++;
+        }
+        if (righe.size) fonte.serie[chiave] = [...righe.values()].sort((a, b) => a[0] - b[0]);
+      }
+    nuovo.fonti[id] = fonte;
+    riepilogo.push({ id, rilevati, attesi, trattenuti });
+  }
+  return { nuovo, riepilogo };
+}
