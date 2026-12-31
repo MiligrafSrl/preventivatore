@@ -17,7 +17,7 @@ concurrency:
 
 # Versione verificata dei lettori pubblici. I prezzi cambiano su un ramo separato.
 env:
-  LETTORI: 1920eeb660b1573be1cfe1a16b93ab18be07e8d0
+  LETTORI: 0e85498e51c0c45a5969c4eff32452830d9a537c
 
 jobs:
   leggi:
