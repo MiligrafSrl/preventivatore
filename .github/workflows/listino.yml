@@ -1,0 +1,78 @@
+name: Prezzi delle tipografie
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/listino.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: listino-online
+  cancel-in-progress: false
+
+# Versione verificata dei lettori pubblici. I prezzi cambiano su un ramo separato.
+env:
+  LETTORI: 1920eeb660b1573be1cfe1a16b93ab18be07e8d0
+
+jobs:
+  leggi:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fonte: [pixart, flyeralarm, pressup, 4graph, stampaprint]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.LETTORI }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Prepara Chromium
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/playwright-core/cli.js install chromium --only-shell
+      - name: Leggi le offerte pubbliche
+        run: node raccogli.mjs "${{ matrix.fonte }}" "${{ matrix.fonte }}.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: lettura-${{ matrix.fonte }}
+          path: ${{ matrix.fonte }}.json
+          retention-days: 1
+          if-no-files-found: warn
+
+  pubblica:
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    needs: leggi
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.LETTORI }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lettura-*
+          merge-multiple: true
+          path: letture
+      - name: Controlla e pubblica il solo file dei prezzi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node pubblica.mjs letture
