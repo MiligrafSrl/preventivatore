@@ -160,7 +160,10 @@ export async function leggi(p, prodotto, k) {
   const griglia = p.locator('.price-grid:visible').first();
   await griglia.waitFor();
   if (await griglia.evaluate((e) => e.matches('.alert-danger') || !!e.querySelector('.alert-danger'))) {
-    throw Object.assign(Error('Listino temporaneamente non disponibile'), { interrompi: true });
+    throw Object.assign(Error('Listino temporaneamente non disponibile'), {
+      interrompi: true,
+      soloProdotto: true,
+    });
   }
   const righe = await griglia.evaluate((g) => {
     const rr = g.querySelectorAll(

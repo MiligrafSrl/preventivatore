@@ -22,6 +22,7 @@ export async function visita(fonte, prodotti = [], salva = () => {}) {
   const risultato = { fonte, ora: new Date().toISOString(), righe: {} };
   const host = new URL(paniere[fonte][0].url).hostname;
   let sospendi = false;
+  let mancanoPrezzi = 0;
   try {
     const c = await b.newContext({
       locale: 'it-IT',
@@ -77,6 +78,7 @@ export async function visita(fonte, prodotti = [], salva = () => {}) {
             }
             const prezzi = standard(punti, q);
             verifica(!sospendi && prezzi.length, 'Nessuna quantità confrontabile');
+            mancanoPrezzi = 0;
             risultato.righe[chiave] = prezzi;
             salva(risultato);
             console.log(fonte, chiave, prezzi.length, 'di', q.length);
@@ -90,7 +92,11 @@ export async function visita(fonte, prodotti = [], salva = () => {}) {
                 ? 'Pagina non disponibile'
                 : messaggio.replace(/[^\p{L}\p{N} ()/.,-]/gu, ' ').slice(0, 125)
             );
-            if (e.interrompi) sospendi = true;
+            if (e.interrompi) {
+              // Un singolo prodotto senza listino non implica un fermo di tutti i prodotti.
+              if (e.soloProdotto && ++mancanoPrezzi < 2) break;
+              sospendi = true;
+            }
           }
           await attendi(1400);
         }

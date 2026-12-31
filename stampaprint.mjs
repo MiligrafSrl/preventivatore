@@ -185,6 +185,30 @@ export async function leggi(p, prodotto, k, q) {
   const { id } = prodotto,
     url = indirizzo(prodotto, k);
   if (p.url() !== url) await apri(p, url);
+  const configuratore = p
+    .locator(id === 'volantini' ? '[data-sp-field=formato]' : 'input.opzione, .valuer')
+    .first();
+  if (!(await configuratore.count())) {
+    await configuratore.waitFor({ state: 'attached', timeout: 4500 }).catch(() => {});
+    if (!(await configuratore.count())) {
+      const testo = pulito(await p.locator('body').innerText());
+      const messaggio =
+        /captcha|verify you are human|richiesta bloccata|access denied|robot|are you human|verifica di sicurezza|just a moment/.test(
+          testo
+        )
+          ? 'Richiesta interattiva del sito'
+          : /manutenzione|maintenance|servizio temporaneamente/.test(testo)
+            ? 'Sito in manutenzione'
+            : !new URL(p.url()).pathname.startsWith('/it/')
+              ? 'Pagina italiana non disponibile'
+              : new URL(p.url()).pathname !== new URL(url).pathname
+                ? 'Prodotto reindirizzato'
+                : testo.length < 100
+                  ? 'Pagina senza contenuto'
+                  : 'Configuratore non presente nella pagina';
+      throw Object.assign(Error(messaggio), { interrompi: true });
+    }
+  }
   if (id === 'volantini') return volantini(p, k);
   const campi = Object.entries(scelte(id, k));
   for (const [n, t] of campi) await imposta(p, n, t);

@@ -18,7 +18,7 @@ export function unisci(precedente, letture, adesso = Math.floor(Date.now() / 100
       ora = Math.floor(Date.parse(lettura?.ora) / 1000);
     const accetta =
       lettura?.fonte === id && valido(ora, adesso) && ora >= Math.max(adesso - 7200, prima?.controllo || 0);
-    const fonte = { controllo: accetta ? ora : adesso, serie: {} };
+    const fonte = { controllo: accetta ? ora : adesso, serie: {}, verifiche: {}, confermate: {} };
     let rilevati = 0,
       trattenuti = 0,
       attesi = 0;
@@ -49,15 +49,35 @@ export function unisci(precedente, letture, adesso = Math.floor(Date.now() / 100
             if (nuove.has(a[0])) ripetute.add(a[0]);
             nuove.set(a[0], a);
           }
+        // Una forte variazione può dipendere dalla fine di una promozione.
+        // Servono due letture distinte dello stesso importo, al massimo a tre giorni di distanza.
+        const sospesi = new Map();
+        for (const a of prima?.verifiche?.[chiave] || []) {
+          if (corretta(a, 4) && valido(a[3], prima.controllo) && adesso - a[3] <= 3 * 86400) sospesi.set(a[0], a);
+        }
+        const confermate = new Set((prima?.confermate?.[chiave] || []).filter((n) => righe.has(n)));
         for (const [tiratura, [, centesimi, stimato]] of nuove) {
           const base = righe.get(tiratura)?.[1];
-          if (ripetute.has(tiratura) || (base && Math.abs(centesimi - base) > base * 0.5)) {
+          if (ripetute.has(tiratura)) {
             trattenuti++;
             continue;
           }
+          if (base && Math.abs(centesimi - base) > base * 0.5) {
+            const prova = sospesi.get(tiratura);
+            if (!prova || prova[1] !== centesimi || prova[2] !== stimato || ora - prova[3] < 120) {
+              if (!prova || prova[1] !== centesimi || prova[2] !== stimato)
+                sospesi.set(tiratura, [tiratura, centesimi, stimato, ora]);
+              trattenuti++;
+              continue;
+            }
+            confermate.add(tiratura);
+          }
+          sospesi.delete(tiratura);
           righe.set(tiratura, [tiratura, centesimi, stimato, ora]);
           rilevati++;
         }
+        if (sospesi.size) fonte.verifiche[chiave] = [...sospesi.values()];
+        if (confermate.size) fonte.confermate[chiave] = [...confermate];
         if (righe.size) fonte.serie[chiave] = [...righe.values()].sort((a, b) => a[0] - b[0]);
       }
     nuovo.fonti[id] = fonte;
