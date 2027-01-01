@@ -160,7 +160,10 @@ export async function leggi(p, prodotto, k) {
   const griglia = p.locator('.price-grid:visible').first();
   await griglia.waitFor();
   if (await griglia.evaluate((e) => e.matches('.alert-danger') || !!e.querySelector('.alert-danger'))) {
+    const avviso = pulito(await griglia.innerText());
     throw Object.assign(Error('Listino temporaneamente non disponibile'), {
+      temporaneo:
+        avviso.includes('non è possibile caricare i prezzi') && avviso.includes('riprovare tra qualche minuto'),
       interrompi: true,
       soloProdotto: true,
     });

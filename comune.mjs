@@ -1,5 +1,15 @@
 import { setTimeout as attendi } from 'node:timers/promises';
 export { attendi };
+// Una sola seconda lettura sullo stesso browser se il servizio è momentaneamente
+// vuoto. Un blocco del sito, un limite di richieste o una verifica richiedono lo stop.
+export function pausaNuovoTentativo(errore, { sospendi, ripetuto, attesaUsata }) {
+  if (sospendi || ripetuto) return 0;
+  if (errore.temporaneo === true) return attesaUsata ? 0 : 150000;
+  if (errore.interrompi) return 0;
+  return /timeout|calcolo ancora in corso|net::ERR_(?:CONNECTION_RESET|TIMED_OUT)/i.test(errore.message)
+    ? 4500
+    : 0;
+}
 export const pulito = (x) =>
   String(x ?? '')
     .replace(/\s+/g, ' ')

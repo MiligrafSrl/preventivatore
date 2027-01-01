@@ -1,6 +1,6 @@
 // Il token temporaneo è disponibile solo in questo passaggio, senza browser né dipendenze npm.
 import fs from 'node:fs';
-import { unisci, fonti } from './unisci.mjs';
+import { unisci, seleziona } from './unisci.mjs';
 import path from 'node:path';
 const repo = process.env.GITHUB_REPOSITORY;
 if (!repo || !process.env.GH_TOKEN || process.env.GITHUB_REF !== 'refs/heads/main')
@@ -23,8 +23,9 @@ async function github(metodo, query, corpo) {
 }
 const { sha, content } = await github('GET', '?ref=prezzi');
 const precedente = JSON.parse(Buffer.from(content, 'base64'));
+const scelta = process.env.FONTE_RICHIESTA || 'tutte';
 const letture = {};
-for (const id of fonti) {
+for (const id of seleziona(scelta)) {
   const f = path.join(process.argv[2], id + '.json');
   try {
     const s = fs.lstatSync(f);
@@ -33,7 +34,7 @@ for (const id of fonti) {
     console.warn('Lettura non disponibile per ' + id);
   }
 }
-const { nuovo, riepilogo } = unisci(precedente, letture);
+const { nuovo, riepilogo } = unisci(precedente, letture, Math.floor(Date.now() / 1000), scelta);
 const righe = [
   '## Controllo dei prezzi online',
   '',
@@ -46,7 +47,10 @@ if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_S
 if (!riepilogo.some((x) => x.rilevati > 0))
   throw Error('Nessuna fonte consultabile. Conservato il listino precedente.');
 await github('PUT', '', {
-  message: 'Rilevazione dei prezzi online del ' + new Date().toISOString().slice(0, 10),
+  message:
+    'Rilevazione dei prezzi online del ' +
+    new Date().toISOString().slice(0, 10) +
+    (scelta === 'tutte' ? '' : ' · ' + scelta),
   branch: 'prezzi',
   sha,
   content: Buffer.from(JSON.stringify(nuovo) + '\n').toString('base64'),

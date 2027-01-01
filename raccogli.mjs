@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { attendi, verifica, standard } from './comune.mjs';
+import { attendi, verifica, standard, pausaNuovoTentativo } from './comune.mjs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 const moduli = {
@@ -21,7 +21,8 @@ export async function visita(fonte, prodotti = [], salva = () => {}) {
   });
   const risultato = { fonte, ora: new Date().toISOString(), righe: {} };
   const host = new URL(paniere[fonte][0].url).hostname;
-  let sospendi = false;
+  let sospendi = false,
+    attesaUsata = false;
   let mancanoPrezzi = 0;
   try {
     const c = await b.newContext({
@@ -47,7 +48,7 @@ export async function visita(fonte, prodotti = [], salva = () => {}) {
       p.on('response', (r) => {
         if (
           new URL(r.url()).hostname === host &&
-          [403, 429].includes(r.status()) &&
+          [401, 403, 429].includes(r.status()) &&
           ['document', 'fetch', 'xhr'].includes(r.request().resourceType())
         )
           sospendi = true;
@@ -63,15 +64,20 @@ export async function visita(fonte, prodotti = [], salva = () => {}) {
             try {
               punti = await leggi(p, prodotto, k, q);
             } catch (e) {
-              if (
-                sospendi ||
-                ripetuto ||
-                e.interrompi ||
-                !/timeout|calcolo ancora in corso|net::ERR_(?:CONNECTION_RESET|TIMED_OUT)/i.test(e.message)
-              )
-                throw e;
+              const pausa = pausaNuovoTentativo(e, { sospendi, ripetuto, attesaUsata });
+              if (!pausa) throw e;
               ripetuto = true;
-              await attendi(4500);
+              if (e.temporaneo) {
+                attesaUsata = true;
+                console.log(
+                  fonte,
+                  chiave,
+                  '· risposta temporaneamente assente, secondo tentativo fra',
+                  pausa / 1000,
+                  'secondi'
+                );
+              }
+              await attendi(pausa);
               if (sospendi) throw e;
               await p.goto('about:blank');
               punti = await leggi(p, prodotto, k, q);

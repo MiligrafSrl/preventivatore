@@ -206,7 +206,10 @@ export async function leggi(p, prodotto, k, q) {
                 : testo.length < 100
                   ? 'Pagina senza contenuto'
                   : 'Configuratore non presente nella pagina';
-      throw Object.assign(Error(messaggio), { interrompi: true });
+      throw Object.assign(Error(messaggio), {
+        interrompi: true,
+        temporaneo: messaggio === 'Pagina senza contenuto' && !testo,
+      });
     }
   }
   if (id === 'volantini') return volantini(p, k);

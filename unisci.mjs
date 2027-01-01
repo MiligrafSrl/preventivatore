@@ -5,7 +5,14 @@ const paniere = JSON.parse(fs.readFileSync(new URL('./paniere.json', import.meta
 export const fonti = Object.keys(paniere);
 const epoca = Date.parse('2026-12-28T00:00:00Z') / 1000;
 const valido = (x, max) => Number.isSafeInteger(x) && x >= epoca && x <= max;
-export function unisci(precedente, letture, adesso = Math.floor(Date.now() / 1000)) {
+export function seleziona(fonte = 'tutte') {
+  if (fonte === 'tutte') return fonti;
+  if (!fonti.includes(fonte)) throw Error('Fonte non prevista nel paniere');
+  return [fonte];
+}
+export function unisci(precedente, letture, adesso = Math.floor(Date.now() / 1000), scelta = 'tutte') {
+  const richieste = seleziona(scelta);
+  if (!precedente && scelta !== 'tutte') throw Error('Una lettura singola richiede lo storico');
   if (precedente && (precedente.schema !== 1 || !valido(precedente.aggiornato, adesso) || !precedente.fonti))
     throw new Error('Rilevazione precedente non verificabile');
   const nuovo = { schema: 1, aggiornato: adesso, fonti: {} },
@@ -14,11 +21,18 @@ export function unisci(precedente, letture, adesso = Math.floor(Date.now() / 100
     const prima = precedente?.fonti[id];
     if (precedente && (!prima || !valido(prima.controllo, precedente.aggiornato) || !prima.serie))
       throw new Error('Storico incompleto per ' + id);
-    const lettura = letture[id],
+    // Una lettura mirata non cambia l'esito né la data di controllo delle altre fonti.
+    const richiesta = richieste.includes(id);
+    const lettura = richiesta ? letture[id] : undefined,
       ora = Math.floor(Date.parse(lettura?.ora) / 1000);
     const accetta =
       lettura?.fonte === id && valido(ora, adesso) && ora >= Math.max(adesso - 7200, prima?.controllo || 0);
-    const fonte = { controllo: accetta ? ora : adesso, serie: {}, verifiche: {}, confermate: {} };
+    const fonte = {
+      controllo: !richiesta ? prima.controllo : accetta ? ora : adesso,
+      serie: {},
+      verifiche: {},
+      confermate: {},
+    };
     let rilevati = 0,
       trattenuti = 0,
       attesi = 0;
@@ -53,7 +67,8 @@ export function unisci(precedente, letture, adesso = Math.floor(Date.now() / 100
         // Servono due letture distinte dello stesso importo, al massimo a tre giorni di distanza.
         const sospesi = new Map();
         for (const a of prima?.verifiche?.[chiave] || []) {
-          if (corretta(a, 4) && valido(a[3], prima.controllo) && adesso - a[3] <= 3 * 86400) sospesi.set(a[0], a);
+          if (corretta(a, 4) && valido(a[3], prima.controllo) && (!richiesta || adesso - a[3] <= 3 * 86400))
+            sospesi.set(a[0], a);
         }
         const confermate = new Set((prima?.confermate?.[chiave] || []).filter((n) => righe.has(n)));
         for (const [tiratura, [, centesimi, stimato]] of nuove) {
@@ -81,7 +96,7 @@ export function unisci(precedente, letture, adesso = Math.floor(Date.now() / 100
         if (righe.size) fonte.serie[chiave] = [...righe.values()].sort((a, b) => a[0] - b[0]);
       }
     nuovo.fonti[id] = fonte;
-    riepilogo.push({ id, rilevati, attesi, trattenuti });
+    if (richiesta) riepilogo.push({ id, rilevati, attesi, trattenuti });
   }
   return { nuovo, riepilogo };
 }
