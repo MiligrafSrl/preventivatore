@@ -4,6 +4,13 @@ on:
   schedule:
     - cron: '17 5 * * *'
   workflow_dispatch:
+    inputs:
+      fonte:
+        description: Tipografia da aggiornare
+        required: true
+        type: choice
+        default: tutte
+        options: [tutte, pixart, flyeralarm, pressup, 4graph, stampaprint]
   push:
     branches: [main]
     paths: ['.github/workflows/listino.yml']
@@ -17,7 +24,7 @@ concurrency:
 
 # Versione verificata dei lettori pubblici. I prezzi cambiano su un ramo separato.
 env:
-  LETTORI: 0e85498e51c0c45a5969c4eff32452830d9a537c
+  LETTORI: 82294a3a77e13fe6addb661ed95881ebd80e1bd8
 
 jobs:
   leggi:
@@ -27,7 +34,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fonte: [pixart, flyeralarm, pressup, 4graph, stampaprint]
+        # La scelta proviene da un elenco chiuso. L'avvio giornaliero le consulta tutte.
+        fonte: >-
+          ${{ fromJSON(
+            inputs.fonte == 'pixart' && '["pixart"]' ||
+            inputs.fonte == 'flyeralarm' && '["flyeralarm"]' ||
+            inputs.fonte == 'pressup' && '["pressup"]' ||
+            inputs.fonte == '4graph' && '["4graph"]' ||
+            inputs.fonte == 'stampaprint' && '["stampaprint"]' ||
+            '["pixart","flyeralarm","pressup","4graph","stampaprint"]'
+          ) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,4 +95,5 @@ jobs:
       - name: Controlla e pubblica il solo file dei prezzi
         env:
           GH_TOKEN: ${{ github.token }}
+          FONTE_RICHIESTA: ${{ inputs.fonte || 'tutte' }}
         run: node pubblica.mjs letture
