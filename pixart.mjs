@@ -1,5 +1,4 @@
-// Legge la griglia del configuratore pubblico. Un preventivo vuoto o senza
-// conferma dell'imponibile non è un prezzo pari a zero.
+// Legge la griglia pubblica e verifica il prezzo finale della tiratura selezionata.
 import { apri, stabile, verifica, scrivi, misura, serie, pulito, numero } from './comune.mjs';
 const a4 = 'Format-A4 (210 x 297 mm)',
   a3 = 'Format-A3 (297 x 420 mm)';
@@ -38,9 +37,19 @@ function scelte(id, k) {
         'Grammage-170 gsm',
       ];
     case 'locandine':
-      return [formati[f], fronte, 'Paper Type-Classic Gloss', 'Grammage-170 gsm', nessuna];
+      return [
+        formati[f],
+        fronte,
+        f === '70100' ? carta : 'Paper Type-Classic Gloss',
+        'Grammage-170 gsm',
+        nessuna,
+      ];
     case 'intestata':
-      return ['Format-A4 portrait', 'Paper Type-Classic usomano - Brilliant White uncoated', 'Grammage-90 gsm'];
+      return [
+        'Format-A4 portrait',
+        'Paper Type-Classic usomano - Brilliant White uncoated',
+        'Grammage-90 gsm',
+      ];
     case 'buste':
       return [
         k === 'si' ? 'Format-GO280LFSC - 11x23 f' : 'Format-GO270FSC - 11x23',
@@ -103,6 +112,31 @@ const attiva = (p, v) =>
   opzione(p, v).evaluateAll((a) =>
     a.some((e) => e.checked || e.closest('.gallery-item.active') || e.getAttribute('aria-checked') === 'true')
   );
+function dimensioni(id, k) {
+  const prefisso = { forex: 'Trim', striscioni: 'Finished', adesivi: 'Finished_Sheet' }[id];
+  if (!prefisso) return [];
+  const [l, h] = misura(k);
+  const campi = [
+    ['#' + prefisso + '_Width___LOR', l],
+    ['#' + prefisso + '_Height___LOR', h],
+  ];
+  // Il configuratore può mantenere gli occhielli del formato precedente.
+  // Usiamo il numero proposto per ciascuna misura partendo da un prodotto nuovo.
+  if (id === 'striscioni') {
+    const occhielli = { '200x100': 4, '300x100': 6, '250x200': 4 }[k];
+    verifica(occhielli, 'Verificare il numero di occhielli');
+    campi.push(['#Fastener_Count___LOR', occhielli]);
+  }
+  return campi;
+}
+async function controllaMisure(p, id, k) {
+  for (const [campo, valore] of dimensioni(id, k)) {
+    verifica(
+      Number((await p.locator(campo).inputValue()).replace(',', '.')) === valore,
+      'Misure o accessori modificati'
+    );
+  }
+}
 export async function configura(p, id, k) {
   const valori = scelte(id, k);
   for (const v of valori) {
@@ -122,65 +156,109 @@ export async function configura(p, id, k) {
     verifica((await campo.inputValue()) === n, 'Numero pagine non confermato');
   }
   if (id === 'brossura') await scrivi(p, '#Number_of_sides_cover_included___LOR', n);
-  const prefisso = { forex: 'Trim', striscioni: 'Finished', adesivi: 'Finished_Sheet' }[id];
-  if (prefisso) {
-    const [l, h] = misura(k);
-    await scrivi(p, '#' + prefisso + '_Width___LOR', l);
-    await scrivi(p, '#' + prefisso + '_Height___LOR', h);
-    verifica(
-      Number((await p.locator('#' + prefisso + '_Width___LOR').inputValue()).replace(',', '.')) === l,
-      'Base da confermare'
-    );
-  }
+  for (const [campo, valore] of dimensioni(id, k)) await scrivi(p, campo, valore);
+  await controllaMisure(p, id, k);
   for (const v of valori) verifica(await attiva(p, v), 'Scelta da confermare ' + v);
 }
-export function interpreta(righe, riepilogo) {
+// Ogni colonna di consegna può mostrare il prezzo barrato e quello scontato.
+// L'ultima cifra è l'offerta applicata. Il minimo si calcola solo fra le offerte finali.
+const euro = (testo) => pulito(testo).match(/[\d.]+,\d{2}\s*€/g) || [];
+export function interpreta(righe, riepilogo, attesa) {
   const t = pulito(riepilogo);
+  verifica(!t.includes('iva inclusa'), 'Verificare imponibile');
+  const q = numero(t.match(/quantità\s+([\d.]+)\b/)?.[1]);
+  verifica(Number.isSafeInteger(q) && q > 0 && (attesa == null || q === attesa), 'Tiratura non confermata');
+  const primaIVA = t.split(/\biva\s*\d+\s*%/)[0];
+  const [lavoro, trasporto] = primaIVA.split('addebito spese di trasporto');
   verifica(
-    /(?:netto lavorazione|iva esclusa|prezz[io] al netto)/.test(t) && !t.includes('iva inclusa'),
-    'Verificare imponibile'
+    trasporto == null || pulito(trasporto) === 'spedizioni gratis',
+    'Verificare le spese di trasporto'
   );
-  const punti = serie(righe);
-  // Confronta la quantità selezionata e il netto del riepilogo, se visibile.
-  const q = t.match(/quantità\s+([\d.]+)\b/)?.[1],
-    v = t.match(/netto lavorazione\s*€?\s*([\d.]+,\d{2})/)?.[1];
-  if (q && v) {
-    const r = righe.find((a) => numero(a[0]) === numero(q));
-    verifica(r && r.slice(1).some((x) => numero(x) === numero(v)), 'Imponibile non confermato');
-  } else verifica(t.includes('iva esclusa') || t.includes('prezzi al netto'), 'Imponibile da confermare');
-  return punti;
+  const netto = lavoro.match(/netto lavorazione\s*€?\s*([\d.]+,\d{2})/)?.[1];
+  const sconto = lavoro.match(/prezzo\s+sconto\s+(.+)/)?.[1];
+  const offerta = euro(sconto);
+  verifica(netto != null || offerta.length >= 2, 'Prezzo finale non disponibile');
+  const v = numero(netto ?? offerta.at(-1));
+  const r = righe.find((a) => numero(a[0]) === q);
+  verifica(v > 0 && r?.slice(1).some((x) => numero(x) === v), 'Imponibile non confermato');
+  return serie(righe);
 }
-export async function leggi(p, prodotto, k) {
-  const { id, url } = prodotto;
-  const pagina =
-    id === 'biglietti' && k === 'opaca' ? 'https://www.pixartprinting.it/biglietti-da-visita/plastificati/' : url;
-  if (p.url().split(/[?#]/)[0] !== pagina) await apri(p, pagina);
-  await configura(p, id, k);
+export function interpretaGriglia({ modo, quantita, celle, riepilogo }, attesa) {
+  verifica(pulito(modo) === 'senza iva', 'La tabella non è al netto dell’IVA');
+  const q = pulito(quantita).match(/\d+(?:\.\d{3})*/g) || [];
+  verifica(
+    q.length && q.length === celle.length && new Set(q.map(numero)).size === q.length,
+    'Righe non allineate'
+  );
+  const righe = celle.map((riga, i) => {
+    const importi = riga.map((c) => euro(c).at(-1)).filter(Boolean);
+    verifica(importi.length, 'Prezzi ancora in caricamento');
+    return [q[i], ...importi];
+  });
+  verifica(/\biva\s*\d+\s*%/.test(pulito(riepilogo)), 'Riepilogo ancora in caricamento');
+  return interpreta(righe, riepilogo, attesa);
+}
+async function tabella(p, griglia, attesa) {
   await stabile(p, 1350);
-  const griglia = p.locator('.price-grid:visible').first();
   await griglia.waitFor();
   if (await griglia.evaluate((e) => e.matches('.alert-danger') || !!e.querySelector('.alert-danger'))) {
     const avviso = pulito(await griglia.innerText());
     throw Object.assign(Error('Listino temporaneamente non disponibile'), {
       temporaneo:
-        avviso.includes('non è possibile caricare i prezzi') && avviso.includes('riprovare tra qualche minuto'),
+        avviso.includes('non è possibile caricare i prezzi') &&
+        avviso.includes('riprovare tra qualche minuto'),
       interrompi: true,
       soloProdotto: true,
     });
   }
-  const righe = await griglia.evaluate((g) => {
-    const rr = g.querySelectorAll(
-      'tr,[role="row"],.price-row,.price-grid-row,.quantity-row,.grid-row,.row,[data-quantity]'
-    );
-    return [...rr]
-      .filter((e) => e.getClientRects().length)
-      .map((e) => {
-        const testo = e.innerText.replaceAll('\u00a0', ' ').trim();
-        const q = e.dataset.quantity || testo.match(/^(\d+(?:\.\d{3})*)(?:\s|$)/)?.[1];
-        const prezzi = [...testo.matchAll(/(?:€\s*[\d.]+,\d{2}|[\d.]+,\d{2}\s*€)/g)].map((m) => m[0]);
-        return [q, ...prezzi];
-      });
+  await griglia.locator('.cells-row .cell-price:visible').first().waitFor();
+  await p
+    .locator('.recap-body-upper:visible')
+    .filter({ hasText: /IVA\s*\d+%/i })
+    .first()
+    .waitFor();
+  const dati = await griglia.evaluate((g) => {
+    const visibili = (nodo, selettore) =>
+      [...nodo.querySelectorAll(selettore)].filter(
+        (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
+      );
+    return {
+      modo: visibili(g, 'button.active')[0]?.innerText,
+      quantita: visibili(g, '.quantities-column')[0]?.innerText || '',
+      celle: visibili(g, '.cells-row').map((r) => visibili(r, '.cell-price').map((c) => c.innerText)),
+      riepilogo: visibili(document, '.recap-body-upper')[0]?.innerText,
+    };
   });
-  const t = await p.locator('body').innerText();
-  return interpreta(righe, t.split('Seleziona il prezzo').pop().split('Aggiungi al carrello')[0]);
+  return interpretaGriglia(dati, attesa);
+}
+export async function leggi(p, prodotto, k, richieste = []) {
+  const { id, url } = prodotto;
+  const pagina =
+    id === 'biglietti' && k === 'opaca'
+      ? 'https://www.pixartprinting.it/biglietti-da-visita/plastificati/'
+      : url;
+  if (p.url().split(/[?#]/)[0] !== pagina) await apri(p, pagina);
+  await configura(p, id, k);
+  const griglia = p.locator('.price-grid:visible').first();
+  let punti = await tabella(p, griglia);
+  const altre = griglia.getByRole('button', { name: 'Altre quantità', exact: true });
+  const manca = (n) => !punti.some(([q]) => q === n);
+  if (richieste.some(manca) && (await altre.isVisible())) {
+    await altre.click();
+    const estesa = await tabella(p, griglia);
+    verifica(estesa.length > punti.length, 'Espansione quantità non confermata');
+    punti = serie([...punti, ...estesa]);
+  }
+  // Il grande formato può esporre una sola tiratura per volta.
+  const manuale = 'input[data-test="custom-quantity-item"]:visible';
+  if (await p.locator(manuale).isVisible()) {
+    for (const n of richieste) {
+      if (!manca(n)) continue;
+      await scrivi(p, manuale, n);
+      punti = serie([...punti, ...(await tabella(p, griglia, n))]);
+    }
+  }
+  for (const v of scelte(id, k)) verifica(await attiva(p, v), 'Opzione modificata durante il calcolo');
+  await controllaMisure(p, id, k);
+  return punti;
 }
