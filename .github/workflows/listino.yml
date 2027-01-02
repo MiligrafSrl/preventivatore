@@ -11,9 +11,6 @@ on:
         type: choice
         default: tutte
         options: [tutte, pixart, flyeralarm, pressup, 4graph, stampaprint]
-  push:
-    branches: [main]
-    paths: ['.github/workflows/listino.yml']
 
 permissions:
   contents: read
@@ -24,7 +21,7 @@ concurrency:
 
 # Versione verificata dei lettori pubblici. I prezzi cambiano su un ramo separato.
 env:
-  LETTORI: 82294a3a77e13fe6addb661ed95881ebd80e1bd8
+  LETTORI: 3bd37fc2c1c4e775294510a339da93e348642763
 
 jobs:
   leggi:
